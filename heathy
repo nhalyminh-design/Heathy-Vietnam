@@ -1,0 +1,178 @@
+import sqlite3
+from flask import Flask, render_template, request, redirect, url_for, session
+from werkzeug.security import generate_password_hash, check_password_hash
+import datetime
+
+app = Flask(__name__)
+app.secret_key = "heathy_vietnam_secret"
+
+# ===================== DATABASE =====================
+def init_db():
+    conn = sqlite3.connect("heathy_vietnam.db")
+    c = conn.cursor()
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE,
+            password TEXT,
+            name TEXT,
+            age INTEGER,
+            gender TEXT,
+            height REAL,
+            weight REAL,
+            bust REAL,
+            waist REAL,
+            hip REAL,
+            job TEXT,
+            sport TEXT,
+            created_at TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+def get_user(username):
+    conn = sqlite3.connect("heathy_vietnam.db")
+    c = conn.cursor()
+    c.execute("SELECT * FROM users WHERE username=?", (username,))
+    user = c.fetchone()
+    conn.close()
+    return user
+
+# ===================== TRANG CHỦ =====================
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+# ===================== ĐĂNG KÝ =====================
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        username = request.form["username"]
+        password = generate_password_hash(request.form["password"])
+        conn = sqlite3.connect("heathy_vietnam.db")
+        c = conn.cursor()
+        try:
+            c.execute("INSERT INTO users (username, password, created_at) VALUES (?,?,?)",
+                      (username, password, str(datetime.date.today())))
+            conn.commit()
+        except:
+            return "⚠️ Tên đăng nhập đã tồn tại!"
+        conn.close()
+        return redirect(url_for("login"))
+    return render_template("register.html")
+
+# ===================== ĐĂNG NHẬP =====================
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        username = request.form["username"]
+        password = request.form["password"]
+        user = get_user(username)
+        if user and check_password_hash(user[2], password):  # user[2] = password hash
+            session["user"] = username
+            return redirect(url_for("dashboard"))
+        return "❌ Sai tài khoản hoặc mật khẩu!"
+    return render_template("login.html")
+
+# ===================== HỒ SƠ =====================
+@app.route("/profile", methods=["GET", "POST"])
+def profile():
+    if "user" not in session:
+        return redirect(url_for("login"))
+
+    username = session["user"]
+    if request.method == "POST":
+        name = request.form["name"]
+        age = int(request.form["age"])
+        gender = request.form["gender"]
+        height = float(request.form["height"])
+        weight = float(request.form["weight"])
+        bust = float(request.form["bust"])
+        waist = float(request.form["waist"])
+        hip = float(request.form["hip"])
+        job = request.form["job"]
+        sport = request.form["sport"]
+
+        conn = sqlite3.connect("heathy_vietnam.db")
+        c = conn.cursor()
+        c.execute("""
+            UPDATE users SET name=?, age=?, gender=?, height=?, weight=?, 
+            bust=?, waist=?, hip=?, job=?, sport=? WHERE username=?
+        """, (name, age, gender, height, weight, bust, waist, hip, job, sport, username))
+        conn.commit()
+        conn.close()
+
+        return redirect(url_for("dashboard"))
+
+    return render_template("profile.html")
+
+# ===================== DASHBOARD =====================
+@app.route("/dashboard")
+def dashboard():
+    if "user" not in session:
+        return redirect(url_for("login"))
+
+    user = get_user(session["user"])
+    if not user:
+        return redirect(url_for("profile"))
+
+    # user tuple mapping
+    _, username, _, name, age, gender, height, weight, bust, waist, hip, job, sport, created_at = user
+
+    # Tính BMI
+    bmi = round(weight / ((height/100) ** 2), 2)
+    if bmi < 18.5:
+        bmi_status = "Thiếu cân"
+    elif bmi < 23:
+        bmi_status = "Bình thường (chuẩn châu Á)"
+    elif bmi < 25:
+        bmi_status = "Thừa cân"
+    else:
+        bmi_status = "Béo phì"
+
+    # Gợi ý lịch trình theo nghề nghiệp
+    if job == "Học sinh/Sinh viên":
+        schedule = [
+            "06:30 - Thức dậy & tập thể dục nhẹ",
+            "07:00 - Ăn sáng",
+            "08:00 - Học tập trên lớp",
+            f"16:00 - Luyện tập {sport}",
+            "19:00 - Ăn tối cùng gia đình",
+            "22:30 - Ngủ đủ giấc"
+        ]
+    elif job == "Văn phòng":
+        schedule = [
+            "06:30 - Dậy sớm, ăn sáng",
+            "08:00 - Làm việc tại công ty",
+            f"18:00 - Chơi {sport} để giải tỏa căng thẳng",
+            "19:30 - Ăn tối",
+            "23:00 - Ngủ"
+        ]
+    else:
+        schedule = [
+            "07:00 - Ăn sáng",
+            "08:00 - Công việc trong ngày",
+            f"17:30 - Tập luyện {sport}",
+            "19:00 - Ăn tối",
+            "22:00 - Đi ngủ"
+        ]
+
+    return render_template("dashboard.html",
+                           name=name, age=age, gender=gender,
+                           height=height, weight=weight,
+                           bust=bust, waist=waist, hip=hip,
+                           sport=sport, job=job,
+                           bmi=bmi, bmi_status=bmi_status,
+                           schedule=schedule)
+
+# ===================== ĐĂNG XUẤT =====================
+@app.route("/logout")
+def logout():
+    session.pop("user", None)
+    return redirect(url_for("home"))
+
+if __name__ == "__main__":
+    init_db()
+    app.run(debug=True)
+
